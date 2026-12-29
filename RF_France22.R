@@ -1,3 +1,4 @@
+######################################################################################################
 library(dplyr)
 library(cluster)
 library(factoextra)
@@ -41,341 +42,96 @@ france_cluster.df <- france_theil.df %>%
   filter(all(!is.na(Rating))) %>%
   ungroup()
 ###
-#######################################################
-##########################################################################
-### SECTION 5: Cluster Analysis
-## Cluster analysis
-# Step 1: We remove all id's without variance in the Rating
-# Function working.ids selects the appropriate id-values 
-working.ids <- france_cluster.df %>% 
-  group_by(id) %>% 
-  reframe(l = var(Rating, na.rm = T)) %>%
-  filter(., l > 0) 
-kmax.value <- 6  # 
-
-fv.fun <- function(i, df){
-  ro <- df %>% filter(., id %in% i)
-  epsilons <- sample(
-  seq(-0.01, 0.01, 0.001),
-  length(ro$Rating),
-  replace = FALSE
-)
-#  epsilons <- sample(seq(-.1, .1, .001), 6, replace = F)
-  rat.temp <- ro$Rating + epsilons
-  sc.rat <- scale(rat.temp)
-  silh.values <- fviz_nbclust(sc.rat, kmeans, ## alternative: pam
-                              method = "silhouette",
-                              nstart = 25, 
-                              k.max = kmax.value)[["data"]][["y"]]
-  df.max <- data.frame(nbcluster = 2:(kmax.value),
-                       silh.scores = silh.values)
-  optk <- df.max[,1][which.max(df.max[,2])]
-  return(optk)
-}
-
-## to restrict analyses on respondents with more than two approved alternatives:
-#nb.approv <- nbapprov.df %>% filter(., nb.approv > 2)
-#working.ids <- working.ids %>% filter(., id %in% nb.approv$id)
-#          2          3          4          5          6 
-# 0.45193370 0.29060773 0.16685083 0.06298343 0.02762431 France22
-##################################################################################
-
-optclust.list <- lapply(working.ids$id, fv.fun, 
-                          df = france_cluster.df)
-
-#optclust.list <- lapply(working.ids$id[1:5], fv.fun, 
-#                          df = france_cluster.df)
-
-optclust.df <- data.frame(id = working.ids$id, 
-                          optk = unlist(optclust.list))
-## save the id - opt-k correspondence
-saveRDS(optclust.df, "DATA/optclustFRA.RDS")
-
-## zwischentest
-# alt: bisheriges optclust
-rob.test <- optclust.df %>% left_join(x = ., y = alt, by = "id")
-cor.test(rob.test$optk.x, rob.test$optk.y)
-
-ggplot(data = rob.test, aes(x = optk.x, y = optk.y)) + geom_point()
-
-
-## Data for the Table in Section 4
-table(optclust.df$optk) / nrow(optclust.df)
-## Second Approach: Select the id's with kopt == 2 and check the silhouette scores
-optclust2.df <- optclust.df %>% filter(., optk == 2)
-sil.fun <- function(i, df){
-  ro <- df %>% filter(., id %in% i)
-  epsilons <- sample(seq(-.1, .1, .001), 6, replace = F)
-  rat.temp <- ro$Rating + epsilons
-  sc.rat <- scale(rat.temp)
-  #  silh.values <- fviz_nbclust(sc.rat, kmeans, 
-  #                              method = "silhouette", 
-  #                              k.max = 2)[["data"]][["y"]]
-  km.res <- kmeans(sc.rat, centers = 2)
-  silh.values <- silhouette(km.res$cluster, dist = dist(sc.rat)) %>%
-    as.data.frame()
-  mn.silh = mean(silh.values$sil_width)
-  return(mn.silh)
-}
-
-k2.ids <- working.ids %>% filter(., id %in% optclust2.df$id)
-sil.values <- lapply(k2.ids$id, sil.fun, df = france_cluster.df)
-silh.df <- data.frame(id = optclust2.df$id,
-                      silh.values = unlist(sil.values)) %>%
-  mutate(
-    silhouette_category = case_when(
-      silh.values > 0.70 ~ "strong",
-      silh.values > 0.50 ~ "moderate",
-      silh.values > 0.25 ~ "weak",
-      silh.values > 0    ~ "poor",
-      silh.values <= 0   ~ "incorrect",
-      is.na(silh.values) ~ NA_character_  # Keep NA if silhouette is missing
-    )
-  )
-table(silh.df$silhouette_category)
-table(silh.df$silhouette_category) / nrow(silh.df)
-strong.ids.france <- silh.df$id[silh.df$silhouette_category=="strong"]
-modera.ids.france <- silh.df$id[silh.df$silhouette_category !="weak"]
-
-## for further analysis (nb.approved>2, restrict the data on nbapproved)
-
-### BEGIN FANNY #############################################################
-### ROBUSTNESS CHECK VIA FANNY
-# First step: find out the optimal cluster number for each respondent
-# Hint: because n=6 --> kmax.value = 2, this analysis is senseless for the Graz
-# dataset. However, to ensure compatability to the other replication files, 
-# we run the analysis nevertheless.
-kmax.value = 4 # 
-faopt.fun <- function(i, df){
-  ro <- df %>% filter(., id %in% i)
-  epsilons <- sample(seq(-.1, .1, .001), 6, replace = F)
-  rat.temp <- ro$Rating + epsilons
-  sc.rat <- scale(rat.temp)
-  silh.values <- fviz_nbclust(sc.rat, fanny, 
-                              method = "silhouette", 
-                              k.max = kmax.value)[["data"]][["y"]]
-  df.max <- data.frame(nbcluster = 1:(kmax.value),
-                       silh.scores = silh.values)
-  optk <- df.max[,1][which.max(df.max[,2])]
-  return(optk)
-}
-optclust_fa.list <- mclapply(working.ids$id, faopt.fun, 
-                             df = france_cluster.df, mc.cores = 14)
-optclust_fa.df <- data.frame(id = working.ids$id, 
-                             optk = unlist(optclust_fa.list))
-table(optclust_fa.df$optk[is.na(optclust_fa.df$optk)==F])
-# The following values in Table
-table(optclust_fa.df$optk[is.na(optclust_fa.df$optk)==F])/nrow(optclust_fa.df)
-
-## Second step: Evaluate the silhouette width for each respondent. 
-## Values in Table!
-fasil.fun <- function(i){
-  df <- france_cluster.df %>% filter(., id %in% i)
-  fan = fanny(scale(df$Rating), k = 2)
-  silh = fan$silinfo$avg.width
-  return(silh)
-}
-
-fa.sil.list <- lapply(unique(working.ids$id), FUN=fasil.fun)
-fa.sil.df <- data.frame(id = working.ids$id,
-                        silh.values = unlist(fa.sil.list)) %>%
-  mutate(silhouette_category = case_when(
-    silh.values > 0.70 ~ "strong",
-    silh.values > 0.50 ~ "moderate",
-    silh.values > 0.25 ~ "weak",
-    silh.values > 0    ~ "poor",
-    silh.values <= 0   ~ "incorrect",
-    is.na(silh.values) ~ NA_character_  # Keep NA if silhouette is missing
-  ))
-table(fa.sil.df$silhouette_category)
-table(fa.sil.df$silhouette_category) / nrow(fa.sil.df)
-# Third Step: Membership analysis: Values in text
-# Membership analysis
-famemb.fun <- function(i){
-  df <- france_cluster.df %>% filter(., id %in% i)
-  fan = fanny(scale(df$Rating), k = 2)
-  memshp <- fan$membership %>% as.data.frame(.)
-  strong <- memshp %>% filter(., V1 < 0.25 | V1 > 0.75)
-  strong.sh <- length(strong$V1)
-  #  avg.mem <- mean(memshp$V1)
-  return(strong.sh)
-}
-
-famemb.list <- lapply(unique(working.ids$id), FUN=famemb.fun)
-unlist(famemb.list) / 11
-famemb.grenoble <- data.frame(id = working.ids$id,
-                              mmsh.value = unlist(famemb.list),
-                              mmsh.share = unlist(famemb.list) / 11) %>%
-  filter(., id %in% optclust2.df$id)
-table(famemb.grenoble$mmsh.share)
-####  END FANNY ################################################
-
-################################################################
-#### SECTION 6: REASONABLE ASSIGNEMENT
-## Step 1: we find out which candidate is optimally assigned to which cluster
-##    The information is in kmeans()$classes
+rm(france_theil.df, france22.df, france_long.df, scale_to_range)
+gc()
+## we need: france_cluster.df
+#
 rowwise.kmeans.fun <- function(r, df){
-  ro <- df %>% filter(., id %in% r) 
-  res.clu <- kmeans(ro$Rating, centers = 2, nstart = 10)
-  res.fit <- fitted(res.clu, method = "centers")  
+  ro <- df %>% filter(id == r)
+  res.clu <- kmeans(
+    ro$Rating, centers = 2, nstart = 25
+  )
+
+  res.fit <- fitted(res.clu, method = "centers" )
+
   res2.fit <- fitted(res.clu, method = "classes")
-  res.df <- data.frame(clus = unlist(res2.fit),
-                       value = unlist(res.fit))
+
+  res.df <- data.frame(
+    id = ro$id,
+    Candidate = ro$Candidate,
+    Approval = ro$Approval,
+#    Approval_Candidate = ro$Approval_Candidate,
+    Rating = ro$Rating,
+    clus = unlist(res2.fit),
+    value = unlist(res.fit)
+  )
   return(res.df)
 }
 
-## select id's
-working.ids <- france_cluster.df %>% 
-  group_by(id) %>% 
-  reframe(l = var(Rating, na.rm = T)) %>%
-  filter(., l > 0)
+# only individuals with differences in their ratings
+working.ids <- france_cluster.df %>%
+  group_by(id) %>%
+  reframe(l = var(Rating, na.rm = TRUE)) %>%
+  filter(l > 0)
 
-# by france01, we obtain a list: the clustering (1 or 2) and the rating values
-france01 <- lapply(unique(working.ids$id), 
-                     FUN = rowwise.kmeans.fun, 
-                     df = france_cluster.df)
+set.seed(55234)
 
-france01.df <- dplyr::bind_rows(france01)
+france01 <- lapply(
+  working.ids$id,
+  rowwise.kmeans.fun,
+  df = france_cluster.df
+)
 
 ## start: cluster number transformation
 ## "1": approved, "2" disapproved. We transform this to 0: disapproved, 1: approved 
-approv.cluster.fun <- function(i){
-  df <- france01[i] %>% 
-    as.data.frame(.) %>% 
-    mutate(clus.assing = ifelse(value < mean(value), 0, 1))
+approv.cluster.fun <- function(df){
+
+  df %>%
+    mutate(
+      clus.assign = ifelse(value < mean(value), 0, 1))
 }
 
-approv.cluster.df <- lapply(X =1:nrow(working.ids), 
-                            FUN = approv.cluster.fun) %>%
-  do.call(rbind, .)
-## end: cluster number transformation
-## fra.df: a data frame indicating who was actually approved and who 'should' have been approved
-age.df <- data.frame(Age = unique(france22.df$Age),
-                     Age.num = c(3, 6, 4, 5, 2, NA, NA, 7, 1))
+approv.cluster.df <- lapply(
+  france01,
+  approv.cluster.fun
+) %>%
+  bind_rows() %>%
+  rename(Cluster = clus.assign) %>%
+  mutate(match = ifelse(Approval == Cluster, 1, 0))
 
+rownames(approv.cluster.df) <- seq_len(nrow(approv.cluster.df))
 
-fra.df <- cbind(france_cluster.df %>% 
-                    filter(., id %in% working.ids$id),
-                  approv.cluster.df) %>%
-  mutate(match = ifelse(Approval == clus.assing, 1, 0)) %>%
-  left_join(x = .,
-            y = france22.df %>% select(., c("id", "studies", "socpro", "Age", "Gender")),
-            by = "id")  %>%
-  mutate(studies = na_if(studies, "nspp")) %>%
-  mutate(studies = na_if(studies, "")) %>%
-  mutate(Educ.lvl = ifelse(studies == "primaire", 1, ifelse(studies == "secondaire", 2, 3))) %>%
-  mutate(socpro = na_if(socpro, "nspp")) %>%
-  mutate(socpro = na_if(socpro, "")) %>%
-  mutate(Gender = na_if(Gender, "nspp")) %>%
-  mutate(Gender = na_if(Gender, "")) %>%
-  mutate(Age = na_if(Age, "nspp")) %>%
-  mutate(Age = na_if(Age, "")) %>%
-  left_join(x = ., y = age.df, by = "Age")
-rm(age.df)
-
-## A. Similarities: how many parties are identical?
-sum(fra.df$match[is.na(fra.df$match) == F]) / 
-  length(fra.df$match[is.na(fra.df$match) == F])
-# B. Match by party
-candidates <- unique(fra.df$Candidate)
-match.fun <- function(cand, df){
-  df2 <- df %>% filter(., Candidate == cand)
-  match.sh <- sum(df2$match[is.na(df2$match) == F]) / 
-    length(df2$match[is.na(df2$match) == F])
-  return(match.sh)
-}
-candmatch.list <- lapply(candidates, match.fun, df = fra.df) 
-candmatch.df <-   data.frame(
-  Candidates = candidates, 
-  match.share = unlist(candmatch.list))
-######################################################
-## Bootstrap to calculate CI
-boot_match.fun <- function(data, indices, cand) {
-  df_boot <- data[indices, ]  
-  match.fun(cand, df_boot)    
-}
-
-bootstrap_results <- lapply(candidates, function(cand) {
-  boot.out <- boot(data = fra.df, 
-                   statistic = function(d, i) boot_match.fun(d, i, cand), 
-                   R = 1000, 
-                   parallel = "multicore",
-                   ncpus = 14)
-  
-  # Extract mean and confidence intervals (percentile)
-  ci <- boot.ci(boot.out, type = "perc")$percent[4:5]
-  
-  # Return a named list
-  list(
-    Candidate = cand,
-    Match_Share = mean(boot.out$t),
-    Lower_CI = ci[1],
-    Upper_CI = ci[2]
-  )
-})
-
-candmatch.df <- do.call(rbind, lapply(bootstrap_results, as.data.frame))
-candmatch.df
-stargazer::stargazer(candmatch.df, summary = F, rownames = F)
-
-## Hypothesis: Individuals with \tilde{k}=2 exhibit a higher matching rate than 
-## individuals with k!= 2. 
-# 1. 
-#phi coefficient of correlation between two dichotomous variables
-phi.fun <- function(i, df) {
-  tryCatch({
-    data <- df %>% filter(id %in% i) %>% select(Approval, clus.assing)
-    pp <- psych::phi(table(data))
-    return(pp)
-  }, error = function(e) {
-    message("Error for id ", i, ": ", e$message)
-    return(NA)
-  })
-}
-
-phi.list <- lapply(unique(fra.df$id), phi.fun, df = fra.df)
-#summary(unlist(phi.list) )
-#phi.df <- data.frame(id = unique(greno.df$id), 
-#                     phi.value = unlist(phi.list))
-
-fra.avg <- fra.df %>% group_by(id) %>%
-  reframe(avg.match = mean(match, na.rm = T)) %>%
-  mutate(optk2 = ifelse(id %in% optclust2.df$id, "k=2", "k=2+")) %>%
-  mutate(phi.value = unlist(phi.list)) %>%
-  left_join(x = ., 
-            y = fra.df %>% 
-              select(., c("id", "Age.num", "Gender", "Educ.lvl")),
-            by = "id") %>% rename(Age = Age.num) %>% distinct()
-
-ols03 <- lm(formula = phi.value ~ optk2 + Age + Gender + Educ.lvl,
-            data = fra.avg)
-gtsummary::tbl_regression(ols03)
-write.csv(fra.avg, "Data/OLSfra.csv", row.names = F)
-OLSfra <- read.csv("DATA/OLSfra.csv", header = T)
-
-
-###### matching 
-
-fra.small <- fra.df %>%
-  dplyr::select(c("id", "Candidate", "Approval", "clus.assing", "match")) %>%
-  mutate(Cluster = factor(clus.assing), .after = "Approval") %>%
-  dplyr::select(., -c("clus.assing"))
-
-saveRDS(
-  object = fra.small,
-  file = "DATA/france22small.RDS"
+cat(
+  "\nShare of approval/cluster-derived approval coincidences:\n"
 )
-###########################################
-fra.small <- readRDS("DATA/france22small.RDS")
-fra.optk  <- readRDS("DATA/optclustFRA.RDS")
-fra.AE    <- fra.small %>%
-  left_join(x = ., y = fra.optk, by = "id")
-###########################################
-### log-reg approach
+
+print(
+  table(approv.cluster.df$match) / nrow(approv.cluster.df)
+)
+
+## Chance-corrected agreement (Cohen's kappa) and trivial baseline
+kappa_fun <- function(obs, cl) {
+  ok  <- !is.na(obs) & !is.na(cl)
+  obs <- as.numeric(obs[ok]); cl <- as.numeric(cl[ok])
+  p0  <- mean(obs == cl)
+  pe  <- mean(obs) * mean(cl) + (1 - mean(obs)) * (1 - mean(cl))
+  c(agree = p0,
+    baseline_all_disapproved = 1 - mean(obs),
+    kappa = (p0 - pe) / (1 - pe))
+}
+
+cat("\nAgreement, all-disapproved baseline, and Cohen's kappa:\n")
+print(kappa_fun(approv.cluster.df$Approval, approv.cluster.df$Cluster))
+
+
+rm(working.ids, france01, approv.cluster.fun, rowwise.kmeans.fun)
+gc()
+
+
 mod.match <- glm(
   match ~ Candidate,
   family = binomial(link = "logit"),
-  data = fra.small
+  data = approv.cluster.df
 )
 
 preds <- marginaleffects::avg_predictions(
@@ -420,83 +176,135 @@ ggplot(preds,
     y = "Predicted probability of agreement"
   ) +
   theme_bw(base_size = 24)
-ggsave("matchfigFrance.pdf", width = 16, height = 9)
+#ggsave("matchfigFrance.pdf", width = 16, height = 9)
 
-
-## Alternative with RE
-mod.match.re <- lme4::glmer(
-  match ~ Candidate + (1 | id),
-  family = binomial,
-  data = fra.small
+## Per-candidate base rates and chance-corrected agreement (for Fig. 5 / Supplement)
+cand.labels <- c(
+  "EV_AH" = "Hidalgo", "EV_EM" = "Macron", "EV_EZ" = "Zemmour",
+  "EV_FR" = "Roussel", "EV_JJ" = "Lassalle", "EV_JLM" = "Mélenchon",
+  "EV_MLP" = "Le Pen", "EV_NA" = "Arthaud", "EV_NDA" = "Dupont-Aignan",
+  "EV_PP" = "Poutou", "EV_VP" = "Pecresse", "EV_YJ" = "Jadot"
 )
 
-summary(mod.match.re)
+candkappa.df <- approv.cluster.df %>%
+  filter(!is.na(match)) %>%
+  group_by(Candidate) %>%
+  summarise(
+    p_obs = mean(as.numeric(Approval)),   # observed approval share
+    p_cl  = mean(Cluster),                # cluster-derived approval share
+    agree = mean(match),
+    kappa = kappa_fun(Approval, Cluster)[["kappa"]],
+    .groups = "drop"
+  ) %>%
+  mutate(Candidate = recode(Candidate, !!!cand.labels)) %>%
+  arrange(desc(agree))
 
-preds.fe <- marginaleffects::avg_predictions(
-  mod.match.re,
-  by = "Candidate"
-) %>%
-  mutate(
-    Candidate = recode(
-      Candidate,
-      "EV_AH"  = "Hildago",  #10      centre
-      "EV_EM"  = "Macron",  #1        centre
-      "EV_EZ"  = "Zemmour", #4        extr right
-      "EV_FR"  = "Roussel", #8        extr left
-      "EV_JJ"  = "Lasalle",  #7?      NA 
-      "EV_JLM" = "Mélenchon", #3      extr left
-      "EV_MLP" = "Le Pen",  #2        extr right
-      "EV_NA"  = "Arthaud", #12       extr left
-      "EV_NDA" = "Dupont-Aignan", #9  extr right / centre
-      "EV_PP"  = "Poutou",  #11       extr left
-      "EV_VP"  = "Pecresse", #5       centre
-      "EV_YJ"  = "Jadot"  #6          centre
-    )
-  )
+print(candkappa.df)
 
 
-ggplot(preds.fe,
-       aes(x = reorder(Candidate, estimate),
-           y = estimate,
-           ymin = conf.low,
-           ymax = conf.high)) +
-  geom_pointrange(linewidth = 0.5) +
-  coord_flip() +
-  labs(
-    x = NULL,
-    y = "Predicted probability of agreement"
-  ) +
-  theme_bw(base_size = 24)
-ggsave("matchfigFrance.pdf", width = 16, height = 9)
+rm(preds, mod.match)
+gc()
 
-
-## AE: In political elections, it is well-known that voters tend to fix their threshold strategically between the two leading candidates and as a result, I assume that approval ballots will tend to contain less candidates than the clustering-generated approval cluster (cf. R3's comment on framing effects). (This would be an interesting finding, by the way.)
-
-fra.temp <- fra.AE %>% 
-  mutate(
-    Approval = as.numeric(Approval), 
-    Cluster = as.numeric(Cluster)-1) %>%
+df <- approv.cluster.df %>%
+  mutate(Approval = as.numeric(Approval)) %>%
   group_by(id) %>%
   reframe(
     sum.app = sum(Approval), 
-    sum.clu = sum(Cluster),
-  optk = optk) %>%
+    sum.clu = sum(Cluster)) %>%
   distinct()
-sapply(fra.temp[,2:3], summary)
 
-fra.temp %>% group_by(optk) %>% summarise(mn.app = mean(sum.app, na.rm = T), mn.clu = mean(sum.clu, na.rm = T))
+###################################################################
+## Core Question 6
+## first: we need a list of opt_k for each id
+nb.cores <- 18
+k_max <- 6
+nb_iter <- 25
 
-fra.temp <- fra.temp %>%
-  mutate(diff = sum.app - sum.clu)
-m <- lm(diff ~ factor(optk), data = fra.temp)
+set.seed(55234)
 
-summary(m)
-car::Anova(m)
+kmeans.id.france <- function(df_id, kmax = k_max, nstart = nb_iter) {
+  df_id <- df_id %>%
+    dplyr::filter(
+      !is.na(Rating),
+      is.finite(Rating)
+    )
 
-### extended regression with pivot_longer df
-### This is the model described in the Paper (Footnote 2)
+  ratings <- df_id$Rating
 
-long <- fra.temp %>%
+  # Mindestvoraussetzungen
+  if (
+    length(ratings) < 6 ||
+    length(unique(ratings)) < kmax ||
+    !is.finite(sd(ratings)) ||
+    sd(ratings) == 0
+  ) {
+    return(NULL)
+  }
+
+  x <- matrix(ratings, ncol = 1)
+
+  ks <- 2:kmax
+
+  # Distance matrix
+  d <- dist(x)
+
+  fits <- lapply(ks, function(k) {
+
+    km <- stats::kmeans(x, centers = k, nstart = nstart)
+
+    sil <- mean(cluster::silhouette(km$cluster, d)[, "sil_width"])
+
+    list(k = k, fit = km, silhouette = sil ) })
+
+  sil_values <- vapply(fits, function(z) z$silhouette, numeric(1) )
+
+  best <- which.max(sil_values)
+
+  opt_k <- fits[[best]]$k
+  final_fit <- fits[[best]]$fit
+
+  df_id %>%
+    mutate(
+      opt_k = opt_k,
+      cluster = final_fit$cluster,
+      cluster_center =
+        final_fit$centers[final_fit$cluster, 1]
+    )
+}
+
+split.france <- split(
+  france_cluster.df,
+  france_cluster.df$id
+)
+
+future::plan(
+  future::multisession,
+  workers = nb.cores
+)
+
+res.france <- future.apply::future_lapply(
+  split.france,
+  kmeans.id.france,
+  kmax = 6,
+  nstart = 25,
+  future.seed = TRUE
+)
+
+cluster.france.df <- dplyr::bind_rows(res.france) 
+
+AE.df <- cluster.france.df %>%
+  left_join(x = ., y = approv.cluster.df, by = c("id", "Candidate", "Approval", "Rating"))
+
+approv.sums <- AE.df %>%
+  group_by(id) %>%
+  reframe(
+    sum.app = sum(Approval), 
+    sum.clu = sum(Cluster) ) %>%
+  distinct()
+
+AE.df <- AE.df %>% left_join(x = ., y = approv.sums, by = "id")
+
+long <- AE.df %>%
   pivot_longer(
     c(sum.app, sum.clu),
     names_to = "type",
@@ -507,7 +315,7 @@ long <- fra.temp %>%
       type,
       levels = c("sum.app", "sum.clu")
     ),
-    optk = factor(optk, levels = 2:6)
+    optk = factor(opt_k, levels = 2:6)
   )
 
 m <- lme4::lmer(
@@ -516,39 +324,22 @@ m <- lme4::lmer(
 )
 summary(m)
 
-## for publication: 
-coef_labels <- c(
-  "(Intercept)"   = "Constant",
-  "typesum.clu"   = "Cluster-implied approval set",
-  "factor(optk)3" = "Optimal clusters: $k=3$",
-  "factor(optk)4" = "Optimal clusters: $k=4$",
-  "factor(optk)5" = "Optimal clusters: $k=5$",
-  "factor(optk)6" = "Optimal clusters: $k=6$"
-)
+#### compatible ranking ballots
+crb <- AE.df %>%
+  group_by(id) %>%
+  filter(
+    any(Approval == 0 & !is.na(Rating)),
+    any(Approval == 1 & !is.na(Rating))
+  ) %>%
+  summarise(
+    maxDisappr = max(Rating[Approval == 0], na.rm = TRUE),
+    minAppr    = min(Rating[Approval == 1], na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    compatible.strong = ifelse(maxDisappr <  minAppr, 1, 0),
+    compatible.weak   = ifelse(maxDisappr <= minAppr, 1, 0)
+  )
 
-modelsummary(m, stars = T)
-
-
-options("modelsummary_format_numeric_latex" = "plain")
-modelsummary(
-  list("Number of candidates" = m),
-  coef_map = coef_labels,
-  estimate  = "{estimate}",
-  statistic = "({std.error})",
-  fmt = 3,
-  gof_map = c(
-    "nobs",
-    "groups",
-    "var.ranef.id",
-    "var.residual"
-  ),
-  stars = TRUE,
-  title = "Comparison of Observed and Cluster-Implied Approval Sets",
-  notes = paste(
-    "Notes: Linear mixed-effects model estimated by restricted maximum",
-    "likelihood. Standard errors are reported in parentheses.",
-    "The reference categories are the observed approval ballot and $k=2$."
-  ),
-  escape = FALSE,
-  output = "latex"
-)
+head(crb)
+sapply(crb, mean)
