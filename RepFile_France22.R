@@ -109,6 +109,21 @@ print(
   table(approv.cluster.df$match) / nrow(approv.cluster.df)
 )
 
+## Chance-corrected agreement (Cohen's kappa) and trivial baseline
+kappa_fun <- function(obs, cl) {
+  ok  <- !is.na(obs) & !is.na(cl)
+  obs <- as.numeric(obs[ok]); cl <- as.numeric(cl[ok])
+  p0  <- mean(obs == cl)
+  pe  <- mean(obs) * mean(cl) + (1 - mean(obs)) * (1 - mean(cl))
+  c(agree = p0,
+    baseline_all_disapproved = 1 - mean(obs),
+    kappa = (p0 - pe) / (1 - pe))
+}
+
+cat("\nAgreement, all-disapproved baseline, and Cohen's kappa:\n")
+print(kappa_fun(approv.cluster.df$Approval, approv.cluster.df$Cluster))
+
+
 rm(working.ids, france01, approv.cluster.fun, rowwise.kmeans.fun)
 gc()
 
@@ -162,6 +177,30 @@ ggplot(preds,
   ) +
   theme_bw(base_size = 24)
 #ggsave("matchfigFrance.pdf", width = 16, height = 9)
+
+## Per-candidate base rates and chance-corrected agreement (for Fig. 5 / Supplement)
+cand.labels <- c(
+  "EV_AH" = "Hidalgo", "EV_EM" = "Macron", "EV_EZ" = "Zemmour",
+  "EV_FR" = "Roussel", "EV_JJ" = "Lassalle", "EV_JLM" = "Mélenchon",
+  "EV_MLP" = "Le Pen", "EV_NA" = "Arthaud", "EV_NDA" = "Dupont-Aignan",
+  "EV_PP" = "Poutou", "EV_VP" = "Pecresse", "EV_YJ" = "Jadot"
+)
+
+candkappa.df <- approv.cluster.df %>%
+  filter(!is.na(match)) %>%
+  group_by(Candidate) %>%
+  summarise(
+    p_obs = mean(as.numeric(Approval)),   # observed approval share
+    p_cl  = mean(Cluster),                # cluster-derived approval share
+    agree = mean(match),
+    kappa = kappa_fun(Approval, Cluster)[["kappa"]],
+    .groups = "drop"
+  ) %>%
+  mutate(Candidate = recode(Candidate, !!!cand.labels)) %>%
+  arrange(desc(agree))
+
+print(candkappa.df)
+
 
 rm(preds, mod.match)
 gc()

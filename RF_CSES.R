@@ -136,7 +136,7 @@ rm(respondents_summary)
 ## To avoid parallelisation, replace mclapply() by lapply() (Takes about 8 hours to run)
 #
 ## Define the number of cores you want to consider for parallelisation
-nb.cores <- 18
+nb.cores <- 16
 ## Define the max number of clusters 
 k_max <- 4
 ## Define the number of iterations (starting points).
@@ -269,6 +269,13 @@ cou.table <- cluster.short %>%
     k3_pct = 100 * k3 / total,
     k4_pct = 100 * k4 / total
   )
+
+## Opt-k (QDP) by ballot cardinality 
+qdp.cardinality <- cou.table %>%
+  dplyr::select(., c("case_ID", "k2_pct")) %>%
+  left_join(x = ., y = parties.df, by = "case_ID")
+qdp.cardinality %>% group_by(n_parties) %>%
+  summarize(mn.qdp = mean(k2_pct, na.rm = T))
 
 cou.selection <- c("France_2012", "Germany_2021", "Great Britain_2019", "Israel_2020", "Japan_2017", "Tunisia_2019")
 
